@@ -9,6 +9,8 @@ public class PlayerController : MonoBehaviour
     private float jumpForce = 7f;
     [SerializeField]
     private float horizontalPadding = 0.5f;
+    [SerializeField]
+    private float swipeThreshold = 50f;
 
     private Rigidbody2D rb;
     private Collider2D playerCollider;
@@ -16,6 +18,9 @@ public class PlayerController : MonoBehaviour
     private float horizontalInput;
     private bool jumpRequested;
     private bool isGrounded;
+    private bool touchWasPressed;
+    private bool touchSwipeConsumed;
+    private Vector2 touchStartPosition;
     private Camera mainCamera;
 
     // שמירת הפניה לרכיב הפיזיקה
@@ -36,30 +41,81 @@ public class PlayerController : MonoBehaviour
     // קריאת מקשים מה-Input System החדש
     private void Update()
     {
+        float keyboardInput = 0f;
+        float touchInput = 0f;
+        bool keyboardJumpPressed = false;
+        bool touchJumpPressed = false;
+
+        // קלט מחשב: תנועה וקפיצה
         Keyboard keyboard = Keyboard.current;
-        if (keyboard == null)
+        if (keyboard != null)
         {
-            horizontalInput = 0f;
-            jumpRequested = false;
-            return;
+            bool moveLeft = keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed;
+            bool moveRight = keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed;
+
+            if (moveLeft != moveRight)
+            {
+                keyboardInput = moveLeft ? -1f : 1f;
+            }
+
+            keyboardJumpPressed = keyboard.spaceKey.wasPressedThisFrame ||
+                                  keyboard.wKey.wasPressedThisFrame ||
+                                  keyboard.upArrowKey.wasPressedThisFrame;
         }
 
-        bool moveLeft = keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed;
-        bool moveRight = keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed;
-        bool jumpPressed = keyboard.spaceKey.wasPressedThisFrame ||
-                           keyboard.wKey.wasPressedThisFrame ||
-                           keyboard.upArrowKey.wasPressedThisFrame;
-
-        if (moveLeft == moveRight)
+        // קלט מובייל: צד שמאל/ימין + swipe למעלה
+        Touchscreen touchscreen = Touchscreen.current;
+        if (touchscreen != null)
         {
-            horizontalInput = 0f;
+            var touch = touchscreen.primaryTouch;
+            bool isPressed = touch.press.isPressed;
+            Vector2 position = touch.position.ReadValue();
+
+            if (isPressed)
+            {
+                touchInput = position.x < (Screen.width * 0.5f) ? -1f : 1f;
+            }
+
+            // תחילת נגיעה
+            if (isPressed && !touchWasPressed)
+            {
+                touchStartPosition = position;
+                touchSwipeConsumed = false;
+            }
+
+            // זיהוי Swipe למעלה לקפיצה
+            if (isPressed && !touchSwipeConsumed)
+            {
+                Vector2 swipeDelta = position - touchStartPosition;
+                bool isSwipeUp = swipeDelta.y >= swipeThreshold &&
+                                 Mathf.Abs(swipeDelta.y) > Mathf.Abs(swipeDelta.x);
+
+                if (isSwipeUp)
+                {
+                    touchJumpPressed = true;
+                    touchSwipeConsumed = true;
+                }
+            }
+
+            // סוף נגיעה
+            if (!isPressed)
+            {
+                touchSwipeConsumed = false;
+            }
+
+            touchWasPressed = isPressed;
         }
         else
         {
-            horizontalInput = moveLeft ? -1f : 1f;
+            touchWasPressed = false;
+            touchSwipeConsumed = false;
         }
 
+        // עדיפות לקלט מחשב, אחרת קלט מגע
+        horizontalInput = keyboardInput != 0f ? keyboardInput : touchInput;
+
         // שומרים בקשת קפיצה עד FixedUpdate
+        bool jumpPressed = keyboardJumpPressed || touchJumpPressed;
         if (jumpPressed)
         {
             jumpRequested = true;
