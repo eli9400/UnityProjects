@@ -1,0 +1,65 @@
+# This .gitignore file should be placed at the root of your Unity project directory
+#
+# Unity generated folders
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+
+# Asset import pipeline artifacts
+Assets/AssetStoreTools*
+
+# Visual Studio / Rider generated files
+ExportedObj/
+.consulo/
+.idea/
+.vs/
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Unity meta backup files
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# Build outputs and archives
+*.apk
+*.aab
+*.ipa
+*.app
+*.exe
+*.x86
+*.x86_64
+*.dll
+*.so
+*.dylib
+*.zip
+*.tar
+*.tar.gz
+*.7z
+*.rar
+
+# Crash reports
+sysinfo.txt
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
