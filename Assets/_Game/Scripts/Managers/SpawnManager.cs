@@ -47,8 +47,7 @@ public class SpawnManager : MonoBehaviour
     {
         EnsureWorldRoot();
         EnsureMaterials();
-        EnsurePools();
-        ResetWorld();
+        runActive = false;
     }
 
     private void Update()

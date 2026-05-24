@@ -18,8 +18,10 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float swipeThreshold = 50f;
 
     private Rigidbody body;
+    private Rigidbody2D body2D;
     private CapsuleCollider capsule;
     private Camera mainCamera;
+    private bool use2DPhysics;
 
     private int laneIndex;
     private bool jumpRequested;
@@ -37,35 +39,65 @@ public class PlayerController : MonoBehaviour
 
     private void Awake()
     {
-        // ודאות של פיזיקה תלת-ממדית לשחקן
+        // תמיכה בטוחה גם בסצנה ישנה עם Rigidbody2D
         body = GetComponent<Rigidbody>();
+        body2D = GetComponent<Rigidbody2D>();
+        use2DPhysics = body == null && body2D != null;
+
         if (body == null)
         {
-            body = gameObject.AddComponent<Rigidbody>();
+            if (body2D == null)
+            {
+                body = gameObject.AddComponent<Rigidbody>();
+            }
+            else
+            {
+                use2DPhysics = true;
+            }
+
+            if (body == null)
+            {
+                // הגנת תאימות: אם Unity דוחה Rigidbody או קיים רכיב פיזיקה 2D
+                body2D = GetComponent<Rigidbody2D>();
+                use2DPhysics = body2D != null;
+            }
         }
 
-        body.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionZ;
-        body.interpolation = RigidbodyInterpolation.Interpolate;
-        body.collisionDetectionMode = CollisionDetectionMode.Continuous;
-
-        // כיבוי Rigidbody2D אם נשאר מהגרסה הקודמת
-        Rigidbody2D body2D = GetComponent<Rigidbody2D>();
-        if (body2D != null)
+        if (use2DPhysics)
         {
-            body2D.simulated = false;
+            if (body2D != null)
+            {
+                body2D.freezeRotation = true;
+                body2D.interpolation = RigidbodyInterpolation2D.Interpolate;
+                body2D.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+            }
         }
-
-        capsule = GetComponent<CapsuleCollider>();
-        if (capsule == null)
+        else if (body != null)
         {
-            capsule = gameObject.AddComponent<CapsuleCollider>();
-            capsule.height = 1.8f;
-            capsule.radius = 0.4f;
-            capsule.center = new Vector3(0f, 0.9f, 0f);
+            body.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionZ;
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            body.collisionDetectionMode = CollisionDetectionMode.Continuous;
+
+            if (body2D != null)
+            {
+                body2D.simulated = false;
+            }
         }
 
-        capsuleDefaultCenter = capsule.center;
-        capsuleDefaultHeight = capsule.height;
+        if (!use2DPhysics)
+        {
+            capsule = GetComponent<CapsuleCollider>();
+            if (capsule == null)
+            {
+                capsule = gameObject.AddComponent<CapsuleCollider>();
+                capsule.height = 1.8f;
+                capsule.radius = 0.4f;
+                capsule.center = new Vector3(0f, 0.9f, 0f);
+            }
+
+            capsuleDefaultCenter = capsule.center;
+            capsuleDefaultHeight = capsule.height;
+        }
 
         if (CompareTag("Untagged"))
         {
@@ -100,6 +132,17 @@ public class PlayerController : MonoBehaviour
 
     private void FixedUpdate()
     {
+        if (use2DPhysics)
+        {
+            FixedUpdate2D();
+            return;
+        }
+
+        if (body == null)
+        {
+            return;
+        }
+
         if (GameManager.Instance != null && !GameManager.Instance.IsGameplayRunning)
         {
             body.linearVelocity = new Vector3(0f, body.linearVelocity.y, 0f);
@@ -125,6 +168,45 @@ public class PlayerController : MonoBehaviour
             slideRequested = false;
             TrySlide();
         }
+    }
+
+    private void FixedUpdate2D()
+    {
+        if (body2D == null)
+        {
+            return;
+        }
+
+        if (GameManager.Instance != null && !GameManager.Instance.IsGameplayRunning)
+        {
+            body2D.linearVelocity = new Vector2(0f, body2D.linearVelocity.y);
+            return;
+        }
+
+        MoveToLane2D();
+
+        if (transform.position.y < -3f)
+        {
+            HitObstacle("Fall");
+            return;
+        }
+
+        if (jumpRequested)
+        {
+            jumpRequested = false;
+            if (isGrounded)
+            {
+                Vector2 velocity = body2D.linearVelocity;
+                velocity.y = 0f;
+                body2D.linearVelocity = velocity;
+                body2D.AddForce(Vector2.up * jumpForce, ForceMode2D.Impulse);
+                isGrounded = false;
+                AudioManager.Instance?.PlayJump();
+            }
+        }
+
+        // מצב התאמה: לא מפעילים החלקה על 2D collider ישן
+        slideRequested = false;
     }
 
     private void ReadKeyboardInput()
@@ -247,6 +329,32 @@ public class PlayerController : MonoBehaviour
         body.MovePosition(pos);
     }
 
+    private void MoveToLane2D()
+    {
+        float targetX = laneIndex * laneWidth;
+        float currentX = body2D.position.x;
+        float nextX = Mathf.Lerp(currentX, targetX, laneLerpSpeed * Time.fixedDeltaTime);
+
+        if (mainCamera == null)
+        {
+            mainCamera = Camera.main;
+        }
+
+        if (mainCamera != null)
+        {
+            float dist = Mathf.Abs(transform.position.z - mainCamera.transform.position.z);
+            Vector3 left = mainCamera.ViewportToWorldPoint(new Vector3(0f, 0.5f, dist));
+            Vector3 right = mainCamera.ViewportToWorldPoint(new Vector3(1f, 0.5f, dist));
+            float minX = left.x + horizontalPadding;
+            float maxX = right.x - horizontalPadding;
+            nextX = Mathf.Clamp(nextX, minX, maxX);
+        }
+
+        Vector2 pos = body2D.position;
+        pos.x = nextX;
+        body2D.MovePosition(pos);
+    }
+
     private void TryJump()
     {
         if (!isGrounded)
@@ -265,6 +373,11 @@ public class PlayerController : MonoBehaviour
 
     private void TrySlide()
     {
+        if (use2DPhysics || capsule == null)
+        {
+            return;
+        }
+
         if (isSliding)
         {
             return;
@@ -280,6 +393,11 @@ public class PlayerController : MonoBehaviour
 
     private void HandleSlideTimer()
     {
+        if (use2DPhysics || capsule == null)
+        {
+            return;
+        }
+
         if (!isSliding)
         {
             return;
@@ -315,8 +433,74 @@ public class PlayerController : MonoBehaviour
         EvaluateGround(collision, false);
     }
 
+    private void OnCollisionEnter2D(Collision2D collision)
+    {
+        if (collision == null || collision.collider == null)
+        {
+            return;
+        }
+
+        if (collision.collider.CompareTag("Ground") || collision.collider.gameObject.name.Contains("Ground"))
+        {
+            isGrounded = true;
+        }
+
+        if (collision.collider.CompareTag("Obstacle"))
+        {
+            HitObstacle(collision.collider.gameObject.name);
+        }
+    }
+
+    private void OnCollisionStay2D(Collision2D collision)
+    {
+        if (collision == null || collision.collider == null)
+        {
+            return;
+        }
+
+        if (collision.collider.CompareTag("Ground") || collision.collider.gameObject.name.Contains("Ground"))
+        {
+            isGrounded = true;
+        }
+    }
+
+    private void OnCollisionExit2D(Collision2D collision)
+    {
+        if (collision == null || collision.collider == null)
+        {
+            return;
+        }
+
+        if (collision.collider.CompareTag("Ground") || collision.collider.gameObject.name.Contains("Ground"))
+        {
+            isGrounded = false;
+        }
+    }
+
     private void OnTriggerEnter(Collider other)
     {
+        if (other.CompareTag("Coin"))
+        {
+            Coin coin = other.GetComponent<Coin>();
+            if (coin != null)
+            {
+                coin.Collect(this);
+            }
+        }
+
+        if (other.CompareTag("Obstacle"))
+        {
+            HitObstacle(other.gameObject.name);
+        }
+    }
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (other == null)
+        {
+            return;
+        }
+
         if (other.CompareTag("Coin"))
         {
             Coin coin = other.GetComponent<Coin>();
@@ -359,12 +543,23 @@ public class PlayerController : MonoBehaviour
     {
         isGrounded = true;
         isSliding = false;
-        capsule.height = capsuleDefaultHeight;
-        capsule.center = capsuleDefaultCenter;
+        if (!use2DPhysics && capsule != null)
+        {
+            capsule.height = capsuleDefaultHeight;
+            capsule.center = capsuleDefaultCenter;
+        }
 
         laneIndex = 0;
-        body.position = new Vector3(0f, 1f, 0f);
-        body.linearVelocity = Vector3.zero;
+        if (use2DPhysics && body2D != null)
+        {
+            body2D.position = new Vector2(0f, 1f);
+            body2D.linearVelocity = Vector2.zero;
+        }
+        else if (body != null)
+        {
+            body.position = new Vector3(0f, 1f, 0f);
+            body.linearVelocity = Vector3.zero;
+        }
     }
 
     public void ApplySkinColor(Color color)

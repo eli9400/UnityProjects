@@ -70,7 +70,6 @@ public class GameManager : MonoBehaviour
         ChangeState(RunnerState.MainMenu);
 
         UIManager.Instance.ShowMainMenu();
-        SpawnManager.Instance.ResetWorld();
     }
 
     private void Update()
@@ -108,6 +107,7 @@ public class GameManager : MonoBehaviour
         ResetSessionValues();
         MissionManager.Instance.ResetSession();
 
+        SpawnManager.Instance.ResetWorld();
         SpawnManager.Instance.StartRun();
         PlayerController player = FindFirstObjectByType<PlayerController>();
         if (player != null)

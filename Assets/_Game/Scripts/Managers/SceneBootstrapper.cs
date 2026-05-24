@@ -2,8 +2,17 @@
 
 public static class SceneBootstrapper
 {
+    private static bool hasBootstrapped;
+
     public static void EnsureBaseScene()
     {
+        // הגנה מפני ריצה כפולה של bootstrap באותו session
+        if (hasBootstrapped)
+        {
+            return;
+        }
+
+        hasBootstrapped = true;
         EnsureMainCamera();
         EnsurePlayer();
         EnsureGround();
@@ -53,13 +62,30 @@ public static class SceneBootstrapper
             player.AddComponent<PlayerController>();
         }
 
-        if (player.GetComponent<Rigidbody>() == null)
+        Rigidbody rb3D = player.GetComponent<Rigidbody>();
+        Rigidbody2D rb2D = player.GetComponent<Rigidbody2D>();
+
+        // תאימות לסצנות ישנות: אם יש Rigidbody2D לא מוסיפים Rigidbody תלת-ממדי
+        if (rb3D == null && rb2D == null)
         {
-            Rigidbody rb = player.AddComponent<Rigidbody>();
-            rb.constraints = RigidbodyConstraints.FreezeRotation;
+            rb3D = player.AddComponent<Rigidbody>();
         }
 
-        if (player.GetComponent<CapsuleCollider>() == null)
+        if (rb3D != null)
+        {
+            rb3D.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionZ;
+            rb3D.interpolation = RigidbodyInterpolation.Interpolate;
+            rb3D.collisionDetectionMode = CollisionDetectionMode.Continuous;
+        }
+        else if (rb2D != null)
+        {
+            rb2D.freezeRotation = true;
+            rb2D.interpolation = RigidbodyInterpolation2D.Interpolate;
+            rb2D.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+        }
+
+        // קוליידר 3D נדרש רק במצב 3D
+        if (rb2D == null && player.GetComponent<CapsuleCollider>() == null)
         {
             CapsuleCollider col = player.AddComponent<CapsuleCollider>();
             col.height = 1.8f;
@@ -90,14 +116,18 @@ public static class SceneBootstrapper
             renderer.material.color = new Color(0.17f, 0.2f, 0.26f);
         }
 
-        if (ground.GetComponent<BoxCollider>() == null)
+        BoxCollider col3D = ground.GetComponent<BoxCollider>();
+        BoxCollider2D col2D = ground.GetComponent<BoxCollider2D>();
+
+        // תאימות לסצנות ישנות: אם יש 2D collider לא מוסיפים 3D collider
+        if (col3D == null && col2D == null)
         {
-            ground.AddComponent<BoxCollider>();
+            col3D = ground.AddComponent<BoxCollider>();
         }
 
-        BoxCollider2D col2D = ground.GetComponent<BoxCollider2D>();
-        if (col2D != null)
+        if (col3D != null && col2D != null)
         {
+            // אם קיימים שניהם, נשאיר רק 3D כדי למנוע כפילויות
             col2D.enabled = false;
         }
 
