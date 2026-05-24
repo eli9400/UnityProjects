@@ -1,238 +1,420 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.InputSystem;
 
+[DisallowMultipleComponent]
 public class PlayerController : MonoBehaviour
 {
-    [SerializeField]
-    private float moveSpeed = 5f;
-    [SerializeField]
-    private float jumpForce = 7f;
-    [SerializeField]
-    private float horizontalPadding = 0.5f;
-    [SerializeField]
-    private float swipeThreshold = 50f;
+    [Header("Movement")]
+    [SerializeField] private float laneWidth = 2.2f;
+    [SerializeField] private float laneLerpSpeed = 14f;
+    [SerializeField] private float horizontalPadding = 0.6f;
 
-    private Rigidbody2D rb;
-    private Collider2D playerCollider;
-    private Collider2D groundCollider;
-    private float horizontalInput;
-    private bool jumpRequested;
-    private bool isGrounded;
-    private bool touchWasPressed;
-    private bool touchSwipeConsumed;
-    private Vector2 touchStartPosition;
+    [Header("Jump / Slide")]
+    [SerializeField] private float jumpForce = 8f;
+    [SerializeField] private float slideDuration = 0.75f;
+    [SerializeField] private float slideHeightMultiplier = 0.55f;
+
+    [Header("Touch")]
+    [SerializeField] private float swipeThreshold = 50f;
+
+    private Rigidbody body;
+    private CapsuleCollider capsule;
     private Camera mainCamera;
 
-    // שמירת הפניה לרכיב הפיזיקה
+    private int laneIndex;
+    private bool jumpRequested;
+    private bool slideRequested;
+    private bool isGrounded;
+    private bool isSliding;
+    private float slideEndTime;
+
+    private Vector3 capsuleDefaultCenter;
+    private float capsuleDefaultHeight;
+
+    private bool touchWasPressed;
+    private Vector2 touchStartPos;
+    private bool touchSwipeConsumed;
+
+    private void Awake()
+    {
+        // ודאות של פיזיקה תלת-ממדית לשחקן
+        body = GetComponent<Rigidbody>();
+        if (body == null)
+        {
+            body = gameObject.AddComponent<Rigidbody>();
+        }
+
+        body.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionZ;
+        body.interpolation = RigidbodyInterpolation.Interpolate;
+        body.collisionDetectionMode = CollisionDetectionMode.Continuous;
+
+        // כיבוי Rigidbody2D אם נשאר מהגרסה הקודמת
+        Rigidbody2D body2D = GetComponent<Rigidbody2D>();
+        if (body2D != null)
+        {
+            body2D.simulated = false;
+        }
+
+        capsule = GetComponent<CapsuleCollider>();
+        if (capsule == null)
+        {
+            capsule = gameObject.AddComponent<CapsuleCollider>();
+            capsule.height = 1.8f;
+            capsule.radius = 0.4f;
+            capsule.center = new Vector3(0f, 0.9f, 0f);
+        }
+
+        capsuleDefaultCenter = capsule.center;
+        capsuleDefaultHeight = capsule.height;
+
+        if (CompareTag("Untagged"))
+        {
+            gameObject.tag = "Player";
+        }
+
+        EnsureVisuals();
+    }
+
     private void Start()
     {
-        rb = GetComponent<Rigidbody2D>();
-        playerCollider = GetComponent<Collider2D>();
         mainCamera = Camera.main;
+        laneIndex = 0;
 
-        // חיפוש קרקע בשם Ground לצורך הגבלה בטוחה של תנועה
-        GameObject groundObject = GameObject.Find("Ground");
-        if (groundObject != null)
+        if (transform.position.y < 0.2f)
         {
-            groundCollider = groundObject.GetComponent<Collider2D>();
+            transform.position = new Vector3(transform.position.x, 1f, 0f);
         }
     }
 
-    // קריאת מקשים מה-Input System החדש
     private void Update()
     {
-        float keyboardInput = 0f;
-        float touchInput = 0f;
-        bool keyboardJumpPressed = false;
-        bool touchJumpPressed = false;
-
-        // קלט מחשב: תנועה וקפיצה
-        Keyboard keyboard = Keyboard.current;
-        if (keyboard != null)
-        {
-            bool moveLeft = keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed;
-            bool moveRight = keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed;
-
-            if (moveLeft != moveRight)
-            {
-                keyboardInput = moveLeft ? -1f : 1f;
-            }
-
-            keyboardJumpPressed = keyboard.spaceKey.wasPressedThisFrame ||
-                                  keyboard.wKey.wasPressedThisFrame ||
-                                  keyboard.upArrowKey.wasPressedThisFrame;
-        }
-
-        // קלט מובייל: צד שמאל/ימין + swipe למעלה
-        Touchscreen touchscreen = Touchscreen.current;
-        if (touchscreen != null)
-        {
-            var touch = touchscreen.primaryTouch;
-            bool isPressed = touch.press.isPressed;
-            Vector2 position = touch.position.ReadValue();
-
-            if (isPressed)
-            {
-                touchInput = position.x < (Screen.width * 0.5f) ? -1f : 1f;
-            }
-
-            // תחילת נגיעה
-            if (isPressed && !touchWasPressed)
-            {
-                touchStartPosition = position;
-                touchSwipeConsumed = false;
-            }
-
-            // זיהוי Swipe למעלה לקפיצה
-            if (isPressed && !touchSwipeConsumed)
-            {
-                Vector2 swipeDelta = position - touchStartPosition;
-                bool isSwipeUp = swipeDelta.y >= swipeThreshold &&
-                                 Mathf.Abs(swipeDelta.y) > Mathf.Abs(swipeDelta.x);
-
-                if (isSwipeUp)
-                {
-                    touchJumpPressed = true;
-                    touchSwipeConsumed = true;
-                }
-            }
-
-            // סוף נגיעה
-            if (!isPressed)
-            {
-                touchSwipeConsumed = false;
-            }
-
-            touchWasPressed = isPressed;
-        }
-        else
-        {
-            touchWasPressed = false;
-            touchSwipeConsumed = false;
-        }
-
-        // עדיפות לקלט מחשב, אחרת קלט מגע
-        horizontalInput = keyboardInput != 0f ? keyboardInput : touchInput;
-
-        // שומרים בקשת קפיצה עד FixedUpdate
-        bool jumpPressed = keyboardJumpPressed || touchJumpPressed;
-        if (jumpPressed)
-        {
-            jumpRequested = true;
-        }
-    }
-
-    // תנועה אופקית דרך Rigidbody2D בלבד
-    private void FixedUpdate()
-    {
-        if (rb == null)
+        if (GameManager.Instance != null && !GameManager.Instance.AcceptsGameplayInput)
         {
             return;
         }
 
-        // מהירות אופקית לפי קלט
-        Vector2 velocity = rb.linearVelocity;
-        velocity.x = horizontalInput * moveSpeed;
-        rb.linearVelocity = velocity;
+        ReadKeyboardInput();
+        ReadTouchInput();
+        HandleSlideTimer();
+    }
 
-        // קפיצה רק כאשר השחקן על הקרקע
-        if (jumpRequested && isGrounded)
+    private void FixedUpdate()
+    {
+        if (GameManager.Instance != null && !GameManager.Instance.IsGameplayRunning)
         {
-            rb.AddForce(Vector2.up * jumpForce, ForceMode2D.Impulse);
-            isGrounded = false;
+            body.linearVelocity = new Vector3(0f, body.linearVelocity.y, 0f);
+            return;
         }
-        jumpRequested = false;
 
-        // חישוב גבולות מסך לפי Camera.main
+        MoveToLane();
+
+        if (transform.position.y < -3f)
+        {
+            HitObstacle("Fall");
+            return;
+        }
+
+        if (jumpRequested)
+        {
+            jumpRequested = false;
+            TryJump();
+        }
+
+        if (slideRequested)
+        {
+            slideRequested = false;
+            TrySlide();
+        }
+    }
+
+    private void ReadKeyboardInput()
+    {
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard == null)
+        {
+            return;
+        }
+
+        // מעבר נתיב בלחיצה
+        if (keyboard.aKey.wasPressedThisFrame || keyboard.leftArrowKey.wasPressedThisFrame)
+        {
+            MoveLane(-1);
+        }
+        if (keyboard.dKey.wasPressedThisFrame || keyboard.rightArrowKey.wasPressedThisFrame)
+        {
+            MoveLane(1);
+        }
+
+        // קפיצה
+        if (keyboard.spaceKey.wasPressedThisFrame || keyboard.wKey.wasPressedThisFrame || keyboard.upArrowKey.wasPressedThisFrame)
+        {
+            jumpRequested = true;
+        }
+
+        // החלקה
+        if (keyboard.sKey.wasPressedThisFrame || keyboard.downArrowKey.wasPressedThisFrame)
+        {
+            slideRequested = true;
+        }
+    }
+
+    private void ReadTouchInput()
+    {
+        Touchscreen touchscreen = Touchscreen.current;
+        if (touchscreen == null)
+        {
+            touchWasPressed = false;
+            touchSwipeConsumed = false;
+            return;
+        }
+
+        var touch = touchscreen.primaryTouch;
+        bool isPressed = touch.press.isPressed;
+        Vector2 currentPos = touch.position.ReadValue();
+
+        // תזוזה לפי צד מסך בזמן נגיעה
+        if (isPressed)
+        {
+            int desiredLane = currentPos.x < Screen.width * 0.33f ? -1 : (currentPos.x > Screen.width * 0.66f ? 1 : 0);
+            laneIndex = desiredLane;
+        }
+
+        if (isPressed && !touchWasPressed)
+        {
+            touchStartPos = currentPos;
+            touchSwipeConsumed = false;
+        }
+
+        // זיהוי swipe
+        if (isPressed && !touchSwipeConsumed)
+        {
+            Vector2 delta = currentPos - touchStartPos;
+
+            if (Mathf.Abs(delta.x) >= swipeThreshold && Mathf.Abs(delta.x) > Mathf.Abs(delta.y))
+            {
+                MoveLane(delta.x > 0f ? 1 : -1);
+                touchSwipeConsumed = true;
+            }
+            else if (delta.y >= swipeThreshold && Mathf.Abs(delta.y) > Mathf.Abs(delta.x))
+            {
+                jumpRequested = true;
+                touchSwipeConsumed = true;
+            }
+            else if (-delta.y >= swipeThreshold && Mathf.Abs(delta.y) > Mathf.Abs(delta.x))
+            {
+                slideRequested = true;
+                touchSwipeConsumed = true;
+            }
+        }
+
+        if (!isPressed)
+        {
+            touchSwipeConsumed = false;
+        }
+
+        touchWasPressed = isPressed;
+    }
+
+    private void MoveLane(int direction)
+    {
+        laneIndex = Mathf.Clamp(laneIndex + direction, -1, 1);
+    }
+
+    private void MoveToLane()
+    {
+        float targetX = laneIndex * laneWidth;
+        float currentX = body.position.x;
+        float nextX = Mathf.Lerp(currentX, targetX, laneLerpSpeed * Time.fixedDeltaTime);
+
+        // גבולות מסך לפי Camera.main
         if (mainCamera == null)
         {
             mainCamera = Camera.main;
         }
 
-        if (mainCamera == null)
+        if (mainCamera != null)
+        {
+            float dist = Mathf.Abs(body.position.z - mainCamera.transform.position.z);
+            Vector3 left = mainCamera.ViewportToWorldPoint(new Vector3(0f, 0.5f, dist));
+            Vector3 right = mainCamera.ViewportToWorldPoint(new Vector3(1f, 0.5f, dist));
+            float minX = left.x + horizontalPadding;
+            float maxX = right.x - horizontalPadding;
+            nextX = Mathf.Clamp(nextX, minX, maxX);
+        }
+
+        Vector3 pos = body.position;
+        pos.x = nextX;
+        body.MovePosition(pos);
+    }
+
+    private void TryJump()
+    {
+        if (!isGrounded)
         {
             return;
         }
 
-        float distanceFromCamera = Mathf.Abs(transform.position.z - mainCamera.transform.position.z);
-        Vector3 leftEdge = mainCamera.ViewportToWorldPoint(new Vector3(0f, 0.5f, distanceFromCamera));
-        Vector3 rightEdge = mainCamera.ViewportToWorldPoint(new Vector3(1f, 0.5f, distanceFromCamera));
+        Vector3 velocity = body.linearVelocity;
+        velocity.y = 0f;
+        body.linearVelocity = velocity;
+        body.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
 
-        float minX = leftEdge.x + horizontalPadding;
-        float maxX = rightEdge.x - horizontalPadding;
+        isGrounded = false;
+        AudioManager.Instance?.PlayJump();
+    }
 
-        // בנוסף: לא לצאת מגבולות הקרקע
-        if (groundCollider != null)
+    private void TrySlide()
+    {
+        if (isSliding)
         {
-            float playerHalfWidth = 0.5f;
-            if (playerCollider != null)
+            return;
+        }
+
+        isSliding = true;
+        slideEndTime = Time.time + slideDuration;
+
+        capsule.height = Mathf.Max(0.6f, capsuleDefaultHeight * slideHeightMultiplier);
+        float lowered = (capsuleDefaultHeight - capsule.height) * 0.5f;
+        capsule.center = capsuleDefaultCenter - new Vector3(0f, lowered, 0f);
+    }
+
+    private void HandleSlideTimer()
+    {
+        if (!isSliding)
+        {
+            return;
+        }
+
+        if (Time.time < slideEndTime)
+        {
+            return;
+        }
+
+        isSliding = false;
+        capsule.height = capsuleDefaultHeight;
+        capsule.center = capsuleDefaultCenter;
+    }
+
+    private void OnCollisionEnter(Collision collision)
+    {
+        EvaluateGround(collision, true);
+
+        if (collision.collider.CompareTag("Obstacle"))
+        {
+            HitObstacle(collision.collider.gameObject.name);
+        }
+    }
+
+    private void OnCollisionStay(Collision collision)
+    {
+        EvaluateGround(collision, true);
+    }
+
+    private void OnCollisionExit(Collision collision)
+    {
+        EvaluateGround(collision, false);
+    }
+
+    private void OnTriggerEnter(Collider other)
+    {
+        if (other.CompareTag("Coin"))
+        {
+            Coin coin = other.GetComponent<Coin>();
+            if (coin != null)
             {
-                playerHalfWidth = playerCollider.bounds.extents.x;
+                coin.Collect(this);
             }
-
-            float groundMinX = groundCollider.bounds.min.x + playerHalfWidth;
-            float groundMaxX = groundCollider.bounds.max.x - playerHalfWidth;
-
-            minX = Mathf.Max(minX, groundMinX);
-            maxX = Mathf.Min(maxX, groundMaxX);
         }
 
-        if (minX > maxX)
+        if (other.CompareTag("Obstacle"))
         {
-            float centerX = (minX + maxX) * 0.5f;
-            minX = centerX;
-            maxX = centerX;
-        }
-
-        // הגבלת X סופית
-        Vector2 clampedPosition = rb.position;
-        clampedPosition.x = Mathf.Clamp(clampedPosition.x, minX, maxX);
-        rb.position = clampedPosition;
-    }
-
-    // בדיקת מגע קרקע בעזרת Collision2D מול Ground
-    private void OnCollisionEnter2D(Collision2D collision)
-    {
-        if (IsGroundCollision(collision))
-        {
-            isGrounded = true;
+            HitObstacle(other.gameObject.name);
         }
     }
 
-    private void OnCollisionStay2D(Collision2D collision)
+    private void EvaluateGround(Collision collision, bool groundedState)
     {
-        if (IsGroundCollision(collision))
+        if (collision == null || collision.collider == null)
         {
-            isGrounded = true;
+            return;
+        }
+
+        if (collision.collider.CompareTag("Ground") || collision.collider.gameObject.name.Contains("Ground"))
+        {
+            isGrounded = groundedState;
         }
     }
 
-    private void OnCollisionExit2D(Collision2D collision)
+    private void HitObstacle(string obstacleName)
     {
-        if (IsGroundCollision(collision))
+        if (GameManager.Instance == null)
         {
-            isGrounded = false;
+            return;
         }
+
+        GameManager.Instance.TriggerGameOver($"Hit {obstacleName}");
     }
 
-    // תמיכה ב-Tag "Ground" או בשם/Collider של Ground
-    private bool IsGroundCollision(Collision2D collision)
+    public void ForceRevive()
     {
-        if (collision == null)
+        isGrounded = true;
+        isSliding = false;
+        capsule.height = capsuleDefaultHeight;
+        capsule.center = capsuleDefaultCenter;
+
+        laneIndex = 0;
+        body.position = new Vector3(0f, 1f, 0f);
+        body.linearVelocity = Vector3.zero;
+    }
+
+    public void ApplySkinColor(Color color)
+    {
+        Renderer renderer = GetComponentInChildren<Renderer>();
+        if (renderer == null)
         {
-            return false;
+            return;
         }
 
-        if (groundCollider != null && collision.collider == groundCollider)
+        renderer.material.color = color;
+    }
+
+    private void EnsureVisuals()
+    {
+        if (GetComponentInChildren<MeshFilter>() != null)
         {
-            return true;
+            return;
         }
 
-        if (collision.gameObject.name == "Ground")
+        // ויזואל זמני אך נקי לשחקן
+        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        visual.name = "PlayerVisual";
+        visual.transform.SetParent(transform, false);
+        visual.transform.localPosition = new Vector3(0f, 0.9f, 0f);
+        visual.transform.localScale = new Vector3(0.9f, 0.9f, 0.9f);
+
+        Collider visualCol = visual.GetComponent<Collider>();
+        if (visualCol != null)
         {
-            return true;
+            Destroy(visualCol);
         }
 
-        return collision.gameObject.tag == "Ground";
+        Renderer renderer = visual.GetComponent<Renderer>();
+        if (renderer != null)
+        {
+            renderer.material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            renderer.material.color = new Color(0.2f, 0.85f, 1f);
+        }
+
+        TrailRenderer trail = gameObject.GetComponent<TrailRenderer>();
+        if (trail == null)
+        {
+            trail = gameObject.AddComponent<TrailRenderer>();
+            trail.time = 0.22f;
+            trail.startWidth = 0.18f;
+            trail.endWidth = 0f;
+            trail.material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            trail.material.color = new Color(0.5f, 1f, 1f, 0.7f);
+            trail.emitting = false;
+        }
     }
 }
