@@ -6,12 +6,16 @@ public class PlayerController : MonoBehaviour
     [SerializeField]
     private float moveSpeed = 5f;
     [SerializeField]
+    private float jumpForce = 7f;
+    [SerializeField]
     private float horizontalPadding = 0.5f;
 
     private Rigidbody2D rb;
     private Collider2D playerCollider;
     private Collider2D groundCollider;
     private float horizontalInput;
+    private bool jumpRequested;
+    private bool isGrounded;
     private Camera mainCamera;
 
     // שמירת הפניה לרכיב הפיזיקה
@@ -36,11 +40,15 @@ public class PlayerController : MonoBehaviour
         if (keyboard == null)
         {
             horizontalInput = 0f;
+            jumpRequested = false;
             return;
         }
 
         bool moveLeft = keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed;
         bool moveRight = keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed;
+        bool jumpPressed = keyboard.spaceKey.wasPressedThisFrame ||
+                           keyboard.wKey.wasPressedThisFrame ||
+                           keyboard.upArrowKey.wasPressedThisFrame;
 
         if (moveLeft == moveRight)
         {
@@ -49,6 +57,12 @@ public class PlayerController : MonoBehaviour
         else
         {
             horizontalInput = moveLeft ? -1f : 1f;
+        }
+
+        // שומרים בקשת קפיצה עד FixedUpdate
+        if (jumpPressed)
+        {
+            jumpRequested = true;
         }
     }
 
@@ -64,6 +78,14 @@ public class PlayerController : MonoBehaviour
         Vector2 velocity = rb.linearVelocity;
         velocity.x = horizontalInput * moveSpeed;
         rb.linearVelocity = velocity;
+
+        // קפיצה רק כאשר השחקן על הקרקע
+        if (jumpRequested && isGrounded)
+        {
+            rb.AddForce(Vector2.up * jumpForce, ForceMode2D.Impulse);
+            isGrounded = false;
+        }
+        jumpRequested = false;
 
         // חישוב גבולות מסך לפי Camera.main
         if (mainCamera == null)
@@ -110,5 +132,51 @@ public class PlayerController : MonoBehaviour
         Vector2 clampedPosition = rb.position;
         clampedPosition.x = Mathf.Clamp(clampedPosition.x, minX, maxX);
         rb.position = clampedPosition;
+    }
+
+    // בדיקת מגע קרקע בעזרת Collision2D מול Ground
+    private void OnCollisionEnter2D(Collision2D collision)
+    {
+        if (IsGroundCollision(collision))
+        {
+            isGrounded = true;
+        }
+    }
+
+    private void OnCollisionStay2D(Collision2D collision)
+    {
+        if (IsGroundCollision(collision))
+        {
+            isGrounded = true;
+        }
+    }
+
+    private void OnCollisionExit2D(Collision2D collision)
+    {
+        if (IsGroundCollision(collision))
+        {
+            isGrounded = false;
+        }
+    }
+
+    // תמיכה ב-Tag "Ground" או בשם/Collider של Ground
+    private bool IsGroundCollision(Collision2D collision)
+    {
+        if (collision == null)
+        {
+            return false;
+        }
+
+        if (groundCollider != null && collision.collider == groundCollider)
+        {
+            return true;
+        }
+
+        if (collision.gameObject.name == "Ground")
+        {
+            return true;
+        }
+
+        return collision.gameObject.tag == "Ground";
     }
 }
